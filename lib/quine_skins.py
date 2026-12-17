@@ -50,6 +50,12 @@ KWIN_APPLY = "/usr/libexec/kwin-applywindowdecoration"
 CHANGE_ICONS = "/usr/libexec/plasma-changeicons"
 
 
+def junk(path):
+    """Hidden files and the extras archives made on a Mac carry (._* files,
+    __MACOSX/): never a theme."""
+    return any(p.startswith(".") or p == "__MACOSX" for p in Path(path).parts)
+
+
 class SkinError(Exception):
     """Something to tell the person, as is."""
 
@@ -71,14 +77,14 @@ class Skin:
         self.version = str(meta.get("version") or "")
         self.notes = [str(n) for n in meta.get("notes", [])]
         self.parts = {}
-        colors = sorted((self.dir / "colors").glob("*.colors"))
+        colors = sorted(p for p in (self.dir / "colors").glob("*.colors") if not junk(p.name))
         if colors:
             self.parts["colors"] = colors[0].stem
         for part in ("aurorae", "plasma", "icons", "cursors", "kvantum"):
-            subdirs = sorted(p.name for p in (self.dir / part).glob("*") if p.is_dir())
+            subdirs = sorted(p.name for p in (self.dir / part).glob("*") if p.is_dir() and not junk(p.name))
             if subdirs:
                 self.parts[part] = subdirs[0]
-        walls = [p for p in self.dir.glob("wallpaper.*") if p.suffix.lower() in WALLPAPER_EXT]
+        walls = [p for p in self.dir.glob("wallpaper.*") if p.suffix.lower() in WALLPAPER_EXT and not junk(p.name)]
         if walls:
             self.parts["wallpaper"] = walls[0].name
         self.preview = next((self.dir / n for n in PREVIEW_NAMES if (self.dir / n).is_file()), None)
@@ -219,10 +225,11 @@ def detect(root):
         if path.is_dir():
             taken.append(path)
 
-    for d in sorted([root, *[p for p in root.rglob("*") if p.is_dir()]], key=lambda p: len(p.parts)):
+    dirs = [p for p in root.rglob("*") if p.is_dir() and not junk(p.relative_to(root))]
+    for d in sorted([root, *dirs], key=lambda p: len(p.parts)):
         if inside_taken(d):
             continue
-        files = {p.name for p in d.iterdir() if p.is_file()}
+        files = {p.name for p in d.iterdir() if p.is_file() and not junk(p.name)}
         meta = _json(d / "metadata.json") if "metadata.json" in files else None
         structure = str((meta or {}).get("KPackageStructure", "")) + str(
             (meta or {}).get("KPlugin", {}).get("ServiceTypes", "") if isinstance(meta, dict) else "")
@@ -258,7 +265,7 @@ def detect(root):
     # A wallpaper: the biggest image that's no part of a theme and isn't
     # a screenshot of one.
     images = [p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in WALLPAPER_EXT
-              and not inside_taken(p) and p.stat().st_size >= 100_000
+              and not junk(p.relative_to(root)) and not inside_taken(p) and p.stat().st_size >= 100_000
               and not re.search(r"preview|screen ?shot|thumb", p.name, re.I)]
     if images:
         take("wallpaper", max(images, key=lambda p: p.stat().st_size), "a wallpaper")
@@ -316,7 +323,8 @@ def install(archive):
             elif part == "wallpaper":
                 shutil.copy2(src, built / f"wallpaper{src.suffix.lower()}")
             else:
-                shutil.copytree(src, built / part / src.name, symlinks=False)
+                shutil.copytree(src, built / part / src.name, symlinks=False,
+                                ignore=lambda _d, names: [n for n in names if junk(n)])
         info = {"name": name, "author": str((meta or {}).get("author") or ""),
                 "description": str((meta or {}).get("description") or ""),
                 "version": str((meta or {}).get("version") or ""),
@@ -497,6 +505,14 @@ def apply_part(part, value, skin=None):
     raise ValueError(part)
 
 
+def reload_kwin(results):
+    """Has KWin reload, once everything's set. kwin-applywindowdecoration
+    asks it too, but a color scheme applied at the same time makes KWin
+    reload as well, and it can end up keeping the old window borders."""
+    if any(part == "aurorae" for part, _, _ in results):
+        run(["busctl", "--user", "call", "org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure"])
+
+
 def current():
     return _load(STATE / "current.json", {}).get("skin")
 
@@ -513,17 +529,19 @@ def apply(skin_id, progress=lambda part, ok, said: None):
     if orig is None:
         orig = current_look()
         _save(STATE / "original.json", orig)
+    before = set(_load(STATE / "current.json", {}).get("parts", []))
     results = []
     for part in PARTS:
         if part in skin.parts:
             ok, said = apply_part(part, skin.parts[part], skin)
-        elif current() is not None and orig.get(part) is not None:
-            ok, said = apply_part(part, orig[part])  # another skin's part: back to the original
+        elif part in before and orig.get(part) is not None:
+            ok, said = apply_part(part, orig[part])  # the last skin's part: back to the original
         else:
             continue
         results.append((part, ok, said))
         progress(part, ok, said)
-    _save(STATE / "current.json", {"skin": skin.id})
+    reload_kwin(results)
+    _save(STATE / "current.json", {"skin": skin.id, "parts": sorted(skin.parts)})
     return results
 
 
@@ -538,6 +556,7 @@ def restore(progress=lambda part, ok, said: None):
             ok, said = apply_part(part, orig[part])
             results.append((part, ok, said))
             progress(part, ok, said)
+    reload_kwin(results)
     (STATE / "current.json").unlink(missing_ok=True)
     (STATE / "original.json").unlink(missing_ok=True)
     return results

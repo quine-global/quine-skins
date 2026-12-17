@@ -112,6 +112,22 @@ class Importing(Env):
                                       "icons": "GroovyIcons", "cursors": "GroovyCursor", "kvantum": "Kv",
                                       "wallpaper": "wallpaper.jpg"})
 
+    def test_mac_extras_ignored(self):
+        z = make_zip(self.tmp / "Mac.zip", {
+            "__MACOSX/Mac/._G.colors": "junk",
+            "Mac/._G.colors": "junk",
+            "Mac/G.colors": COLORS,
+            "Mac/Deco/metadata.desktop": AURORAE_META,
+            "Mac/Deco/decoration.svg": "<svg/>",
+            "Mac/Deco/._decoration.svg": "junk",
+        })
+        skin = qs.install(z)
+        self.assertEqual(skin.parts, {"colors": "G", "aurorae": "Deco"})
+        self.assertFalse(any(p.name.startswith("._") for p in skin.dir.rglob("*")))
+        # And a skin directory with them in it still loads right.
+        (skin.dir / "colors" / "._A.colors").write_text("junk")
+        self.assertEqual(qs.Skin(skin.dir).parts["colors"], "G")
+
     def test_tarball_aurorae_only(self):
         t = make_tar(self.tmp / "Plastique.tar.xz", {"Plastique/metadata.desktop": AURORAE_META,
                                                     "Plastique/decoration.svgz": "x"})
@@ -210,6 +226,7 @@ class Applying(Env):
         self.assertTrue((self.tmp / "data/color-schemes/QuineNeonArcade.colors").is_file())
         wall = self.tmp / "data/wallpapers/quine-skins/neon-arcade.jpg"
         self.assertIn(["plasma-apply-wallpaperimage", str(wall)], cmds)
+        self.assertEqual(cmds[-1], ["busctl", "--user", "call", "org.kde.KWin", "/KWin", "org.kde.KWin", "reconfigure"])
         self.assertEqual(qs.current(), "neon-arcade")
 
         # A skin with colors only: the rest goes back to the original.
@@ -220,6 +237,7 @@ class Applying(Env):
         cmds = self.applied()
         self.assertIn(["plasma-apply-colorscheme", "Only"], cmds)
         self.assertIn(["plasma-apply-desktoptheme", "default"], cmds)
+        self.assertFalse(any(c[0] in (qs.CHANGE_ICONS, "plasma-apply-cursortheme") for c in cmds))  # neither skin had them
         self.assertIn([qs.KWIN_APPLY, "Breeze"], cmds)
         self.assertIn(["plasma-apply-wallpaperimage", "/w/orig.png"], cmds)
         self.assertEqual(qs.original()["colors"], "BreezeDark")  # still the first one's
