@@ -1,0 +1,16 @@
+{
+  "KPlugin": {
+    "Id": "quine-neon-arcade",
+    "Name": "Neon Arcade",
+    "Description": "Glowing magenta and cyan tubes on midnight glass, over a synthwave sunset.",
+    "Authors": [
+      {
+        "Name": "Quine Linux"
+      }
+    ],
+    "License": "CC0-1.0",
+    "Version": "1",
+    "Website": "https://forge.in.quineglobal.com/quine-global/quine-skins"
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

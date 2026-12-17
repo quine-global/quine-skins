@@ -1,0 +1,37 @@
+name: RPM
+
+# Packages quine-skins as a noarch RPM and uploads it to the forge's `quine`
+# RPM group,
+# https://forge.in.quineglobal.com/api/packages/quine-global/rpm/quine,
+# which quine-linux's image installs it from. The build itself is the shared
+# quine-global/app-build action; packaging/quine-skins.spec is this app's
+# part. noarch: one build, on one runner, serves both architectures.
+#
+# Secret: REGISTRY_TOKEN, a Forgejo token with package write access.
+# Variable (optional): REGISTRY_USER, the token's owner (default: the actor).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: rpm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rpm:
+    runs-on: runner-x86-linux
+    steps:
+      - uses: https://forge.in.quineglobal.com/quine-global/mirror-actions-checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: https://forge.in.quineglobal.com/quine-global/app-build@v1
+        with:
+          name: quine-skins
+          kind: noarch
+          archs: amd64
+          registry-username: ${{ vars.REGISTRY_USER || github.actor }}
+          registry-password: ${{ secrets.REGISTRY_TOKEN }}
+          signing-key: ${{ secrets.RPM_SIGNING_KEY }}
+          signing-passphrase: ${{ secrets.RPM_SIGNING_PASSPHRASE }}

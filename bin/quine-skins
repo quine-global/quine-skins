@@ -1,0 +1,223 @@
+#!/usr/bin/python3
+"""quine-skins: Skins, which reskins Plasma with a package: window borders,
+taskbar, colors, wallpaper, icons, cursors and widget style in one click,
+from a .zip (a skin, or any KDE theme package). The core is
+/usr/lib/quine-skins/quine_skins.py; this is its window (a Kirigami app,
+QML in /usr/share/quine-skins/qml) and command line:
+
+    quine-skins                    the window
+    quine-skins FILE.zip           the window, installing FILE first
+    quine-skins --list             the skins (* marks the one in use)
+    quine-skins --install FILE     add a package to the library
+    quine-skins --apply ID         apply a skin
+    quine-skins --restore          put the original look back
+    quine-skins --remove ID        remove an installed skin
+"""
+import os
+import sys
+import threading
+from pathlib import Path
+
+LIB = Path(os.environ.get("QUINE_SKINS_LIB", "/usr/lib/quine-skins"))
+QML = Path(os.environ.get("QUINE_SKINS_QML", "/usr/share/quine-skins/qml/Main.qml"))
+sys.path.insert(0, str(LIB))
+import quine_skins as qs  # noqa: E402
+
+APP_ID = "com.quineglobal.Skins"
+
+
+def report(part, ok, said):
+    label = qs.PART_LABELS[part]
+    print(f"  {label}: {'done' if ok else 'failed'}" + (f" ({said})" if said and not ok else ""))
+
+
+def cli(args):
+    try:
+        if args[0] == "--list":
+            cur = qs.current()
+            for s in qs.skins():
+                mark = "*" if s.id == cur else " "
+                print(f"{mark} {s.id:28} {s.name}  [{', '.join(s.as_dict()['parts'])}]")
+        elif args[0] == "--install" and len(args) == 2:
+            s = qs.install(args[1])
+            print(f"Installed {s.name} as {s.id}: {', '.join(s.as_dict()['parts'])}")
+            for n in s.notes:
+                print("  " + n)
+        elif args[0] == "--apply" and len(args) == 2:
+            print(f"Applying {qs.find(args[1]).name}:")
+            qs.apply(args[1], report)
+        elif args[0] == "--restore":
+            print("Restoring the original look:")
+            qs.restore(report)
+        elif args[0] == "--remove" and len(args) == 2:
+            qs.remove(args[1])
+            print(f"Removed {args[1]}.")
+        else:
+            print(__doc__.split("\n\n", 1)[1], file=sys.stderr)
+            return 2
+    except qs.SkinError as e:
+        print(e, file=sys.stderr)
+        return 1
+    return 0
+
+
+def gui(install_first):
+    from PyQt6.QtCore import QObject, QUrl, pyqtProperty, pyqtSignal, pyqtSlot
+    from PyQt6.QtDBus import QDBusConnection, QDBusInterface
+    from PyQt6.QtGui import QGuiApplication, QIcon
+    from PyQt6.QtQml import QQmlApplicationEngine
+
+    class Backend(QObject):
+        changed = pyqtSignal()
+        busyChanged = pyqtSignal()
+        notify = pyqtSignal(str)
+        problem = pyqtSignal(str)
+        raiseWindow = pyqtSignal()
+        _done = pyqtSignal(str, str)  # from the worker thread: message, problem
+
+        def __init__(self):
+            super().__init__()
+            self._busy = ""
+            self._skins = []
+            self._done.connect(self._finished)
+            self.refresh()
+
+        def _finished(self, message, problem):
+            self._busy = ""
+            self.busyChanged.emit()
+            self.refresh()
+            if problem:
+                self.problem.emit(problem)
+            elif message:
+                self.notify.emit(message)
+
+        def _work(self, what, job):
+            if self._busy:
+                return
+            self._busy = what
+            self.busyChanged.emit()
+
+            def run():
+                try:
+                    message, problem = job()
+                except qs.SkinError as e:
+                    message, problem = "", str(e)
+                except Exception as e:  # noqa: BLE001: shown, not lost
+                    message, problem = "", f"Something went wrong: {e}"
+                self._done.emit(message, problem)
+
+            threading.Thread(target=run, daemon=True).start()
+
+        @staticmethod
+        def _outcome(name, results):
+            failed = [f"{qs.PART_LABELS[p]} ({said})" if said else qs.PART_LABELS[p]
+                      for p, ok, said in results if not ok]
+            if failed:
+                return "", f"{name}: some parts didn't apply: {'; '.join(failed)}."
+            return name, ""
+
+        @pyqtProperty(list, notify=changed)
+        def skins(self):
+            return self._skins
+
+        @pyqtProperty(str, notify=changed)
+        def current(self):
+            return qs.current() or ""
+
+        @pyqtProperty(bool, notify=changed)
+        def skinned(self):
+            return qs.original() is not None
+
+        @pyqtProperty(str, notify=busyChanged)
+        def busy(self):
+            return self._busy
+
+        @pyqtSlot()
+        def refresh(self):
+            self._skins = [s.as_dict() for s in qs.skins()]
+            self.changed.emit()
+
+        @pyqtSlot(str)
+        def apply(self, skin_id):
+            name = next((s["name"] for s in self._skins if s["id"] == skin_id), skin_id)
+
+            def job():
+                ok_name, problem = self._outcome(name, qs.apply(skin_id))
+                return (f"{ok_name} is on. Apps already open pick up some of it when they restart."
+                        if ok_name else ""), problem
+
+            self._work(f"Applying {name}…", job)
+
+        @pyqtSlot()
+        def restore(self):
+            def job():
+                name, problem = self._outcome("The original look", qs.restore())
+                return ("The original look is back." if name else ""), problem
+
+            self._work("Restoring the original look…", job)
+
+        @pyqtSlot(str)
+        def install(self, url):
+            path = QUrl(url).toLocalFile() if url.startswith("file:") else url
+
+            def job():
+                s = qs.install(path)
+                extra = (" " + " ".join(s.notes)) if s.notes else ""
+                return f"Installed {s.name}: {', '.join(s.as_dict()['parts'])}.{extra}", ""
+
+            self._work(f"Installing {Path(path).name}…", job)
+
+        @pyqtSlot(str)
+        def remove(self, skin_id):
+            def job():
+                name = qs.find(skin_id).name
+                qs.remove(skin_id)
+                return f"Removed {name}.", ""
+
+            self._work("Removing…", job)
+
+        @pyqtSlot()
+        def activate(self):
+            self.raiseWindow.emit()
+
+        @pyqtSlot(str)
+        def activateAndInstall(self, path):
+            self.raiseWindow.emit()
+            self.install(path)
+
+    app = QGuiApplication(sys.argv[:1])
+    app.setApplicationName("quine-skins")
+    app.setApplicationDisplayName("Skins")
+    app.setDesktopFileName(APP_ID)
+    app.setWindowIcon(QIcon.fromTheme("preferences-desktop-theme-global",
+                                      QIcon.fromTheme("preferences-desktop-theme")))
+    bus = QDBusConnection.sessionBus()
+    if not bus.registerService(APP_ID):
+        # Already open: hand over to that window.
+        iface = QDBusInterface(APP_ID, "/", "", bus)
+        if install_first:
+            iface.call("activateAndInstall", str(Path(install_first).resolve()))
+        else:
+            iface.call("activate")
+        return 0
+    backend = Backend()
+    bus.registerObject("/", backend, QDBusConnection.RegisterOption.ExportAllSlots)
+    engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty("backend", backend)
+    engine.load(QUrl.fromLocalFile(str(QML)))
+    if not engine.rootObjects():
+        return 1
+    if install_first:
+        backend.install(str(Path(install_first).resolve()))
+    return app.exec()
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0].startswith("--"):
+        return cli(args)
+    return gui(args[0] if args else None)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

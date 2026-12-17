@@ -1,0 +1,16 @@
+{
+  "KPlugin": {
+    "Id": "quine-molten-chrome",
+    "Name": "Molten Chrome",
+    "Description": "Liquid-metal title bars, gemstone buttons and a pool of molten chrome.",
+    "Authors": [
+      {
+        "Name": "Quine Linux"
+      }
+    ],
+    "License": "CC0-1.0",
+    "Version": "1",
+    "Website": "https://forge.in.quineglobal.com/quine-global/quine-skins"
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

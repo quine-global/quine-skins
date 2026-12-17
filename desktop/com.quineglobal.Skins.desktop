@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Skins
+GenericName=Desktop Skins
+Comment=Reskin windows, the taskbar, colors and wallpaper in one click
+Icon=preferences-desktop-theme-global
+Categories=Settings;DesktopSettings;Qt;KDE;
+Keywords=skin;theme;windowblinds;look;appearance;decoration;aurorae;
+Exec=quine-skins %f
+StartupNotify=true

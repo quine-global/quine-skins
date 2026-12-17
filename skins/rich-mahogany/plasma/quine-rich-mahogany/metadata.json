@@ -1,0 +1,16 @@
+{
+  "KPlugin": {
+    "Id": "quine-rich-mahogany",
+    "Name": "Rich Mahogany",
+    "Description": "Polished 1970s wood paneling, brass knobs and a groovy sunset stripe.",
+    "Authors": [
+      {
+        "Name": "Quine Linux"
+      }
+    ],
+    "License": "CC0-1.0",
+    "Version": "1",
+    "Website": "https://forge.in.quineglobal.com/quine-global/quine-skins"
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}
